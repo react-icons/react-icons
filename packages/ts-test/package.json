@@ -5,11 +5,11 @@
   "dependencies": {
     "@react-icons/fontawesome6_files": "^6.0.0-beta.0",
     "@types/jest": "30.0.0",
-    "@types/node": "24.13.2",
-    "@types/react": "^19.2.17",
-    "@types/react-dom": "^19.2.3",
-    "react": "^19.2.7",
-    "react-dom": "^19.2.7",
+    "@types/node": "24.19.4",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "react-icons": "^6.0.0-beta.0",
     "typescript": "6.0.3"
   },
@@ -19,10 +19,10 @@
     "test": "vitest run"
   },
   "devDependencies": {
-    "@vitejs/plugin-react": "^5.2.0",
-    "jsdom": "^29.1.1",
-    "vite": "^7.3.5",
-    "vitest": "^4.1.9"
+    "@vitejs/plugin-react": "^6.3.1",
+    "jsdom": "^31.0.1",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
   },
   "browserslist": {
     "production": [

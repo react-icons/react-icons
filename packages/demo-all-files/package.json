@@ -8,8 +8,8 @@
     "@react-icons/grommet-icons_files": "^6.0.0-beta.0",
     "@react-icons/material-design-icons_files": "^6.0.0-beta.0",
     "@react-icons/typicons_files": "^6.0.0-beta.0",
-    "react": "^19.2.7",
-    "react-dom": "^19.2.7"
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "scripts": {
     "start": "vite",
@@ -17,12 +17,12 @@
     "test": "vitest run"
   },
   "devDependencies": {
-    "@testing-library/dom": "^10.4.1",
-    "@testing-library/react": "^16.3.2",
-    "@vitejs/plugin-react": "^5.2.0",
-    "jsdom": "^29.1.1",
-    "vite": "^7.3.5",
-    "vitest": "^4.1.9"
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/react": "^16.3.3",
+    "@vitejs/plugin-react": "^6.3.1",
+    "jsdom": "^31.0.1",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
   },
   "browserslist": [
     ">0.2%",

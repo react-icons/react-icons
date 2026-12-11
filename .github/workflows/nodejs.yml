@@ -5,12 +5,14 @@ name: Node.js CI
   - pull_request
 
 permissions:
-  id-token: write # Required for OIDC
-  contents: write # Required for GitHub Releases
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      npm-dist-tag: ${{ steps.release_channel.outputs.npm-tag }}
+      prerelease: ${{ steps.release_channel.outputs.prerelease }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -24,6 +26,18 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: ${{ !startsWith(github.ref, 'refs/tags/') }}
+          registry-url: https://registry.npmjs.org
+      - name: Validate release tag and package versions
+        id: release_channel
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: misc/validate-release-tag.sh "$RELEASE_TAG"
+      - name: Use npm 11.18.0
+        run: npm install --global npm@11.18.0
+      - name: Check new packages are registered on npm
+        if: startsWith(github.ref, 'refs/tags/')
+        run: misc/check-packages-registered.sh
       - name: Install dependencies
         run: yarn --immutable
       - name: Formatter
@@ -32,35 +46,67 @@ jobs:
         run: yarn lint
       - name: Build Packages
         run: BASE_PATH=/react-icons ./build-script.sh
-      - uses: actions/upload-artifact@v7
+      - name: Upload npm package artifacts
+        uses: actions/upload-artifact@v7
         with:
-          path: packages/_react-icons_*/*.tgz
+          name: npm-package-tarballs
+          path: |
+            packages/_react-icons_*/*.tgz
+            generated-packages/*/*.tgz
+            generated-packages-files/*/*.tgz
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v5
         with:
           path: ./packages/preview-astro/dist
         if: github.ref == 'refs/heads/master'
+
+  stage:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # Required for GitHub Releases
+      id-token: write # Required for npm trusted publishing
+    concurrency:
+      group: release-${{ github.ref_name }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+      - name: Use Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+          registry-url: https://registry.npmjs.org
+      - name: Use npm 11.18.0
+        run: npm install --global npm@11.18.0
+      - name: Download npm package artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: npm-package-tarballs
+          path: .
       - name: Generate release notes
         run: |
-          gh api /repos/react-icons/react-icons/releases/generate-notes -f tag_name=${GITHUB_REF#tags/} --jq .body >> RELEASE_NOTES
+          gh api /repos/react-icons/react-icons/releases/generate-notes -f tag_name=${GITHUB_REF#refs/tags/} --jq .body >> RELEASE_NOTES
           echo >> RELEASE_NOTES
           cat packages/react-icons/VERSIONS >> RELEASE_NOTES
           cat RELEASE_NOTES
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        if: startsWith(github.ref, 'refs/tags/')
-      - name: Release
+      - name: Stage npm packages
+        env:
+          NPM_DIST_TAG: ${{ needs.build.outputs.npm-dist-tag }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: misc/stage-npm-packages.sh
+      - name: Create draft GitHub release
         uses: ncipollo/release-action@v1
         with:
-          artifacts: "packages/_react-icons_*/*.tgz"
+          artifacts: "packages/_react-icons_*/*.tgz,generated-packages/*/*.tgz,generated-packages-files/*/*.tgz"
           bodyFile: "RELEASE_NOTES"
           token: ${{ secrets.GITHUB_TOKEN }}
-          prerelease: ${{ contains(github.ref, 'snapshot') }}
-        if: startsWith(github.ref, 'refs/tags/')
-      - name: Stage npm publish
-        run: npx -y npm@^11.18.0 stage publish
-        working-directory: packages/_react-icons_all
-        if: startsWith(github.ref, 'refs/tags/')
+          draft: true
+          prerelease: ${{ needs.build.outputs.prerelease == 'true' }}
+          allowUpdates: true
 
   deploy-pages:
     if: github.ref == 'refs/heads/master'

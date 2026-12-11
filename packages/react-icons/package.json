@@ -1,7 +1,7 @@
 {
   "name": "react-icons_builders",
   "private": true,
-  "version": "5.7.0",
+  "version": "6.0.0-beta.1",
   "description": "SVG React icons of popular icon packs using ES6 imports",
   "author": "Goran Gajic",
   "contributors": [
@@ -24,18 +24,18 @@
     "react": "*"
   },
   "devDependencies": {
-    "@babel/cli": "^7.29.7",
-    "@babel/core": "^7.29.7",
-    "@babel/preset-env": "^7.29.7",
-    "@babel/preset-react": "^7.29.7",
-    "@babel/preset-typescript": "^7.29.7",
+    "@babel/cli": "^7.29.17",
+    "@babel/core": "^7.29.17",
+    "@babel/preset-env": "^7.29.17",
+    "@babel/preset-react": "^7.29.17",
+    "@babel/preset-typescript": "^7.29.17",
     "@primer/octicons": "^18.3.0",
-    "@types/node": "24.13.2",
-    "@types/react": "19.2.17",
+    "@types/node": "24.19.4",
+    "@types/react": "19.3.3",
     "babel-plugin-add-import-extension": "^1.6.0",
     "camelcase": "^8.0.0",
-    "cheerio": "^1.1.2",
-    "esbuild": "^0.28.1",
+    "cheerio": "^1.2.0",
+    "esbuild": "^0.28.2",
     "esbuild-register": "^3.6.0",
     "feather-icons": "^4.29.2",
     "find-package": "^1.0.0",
@@ -44,7 +44,7 @@
     "ionicons-5": "npm:ionicons@5",
     "lucide-static": "^0.462.0",
     "p-queue": "^8.1.1",
-    "svgo": "^3.3.3",
+    "svgo": "^3.3.5",
     "typescript": "6.0.3"
   },
   "scripts": {

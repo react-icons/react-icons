@@ -1,0 +1,56 @@
+name: Finalize npm release
+
+"on":
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Git tag of the release to finalize (e.g. v6.0.0-beta.0)
+        required: true
+        type: string
+
+permissions:
+  contents: write # Required for publishing the GitHub draft release
+
+jobs:
+  finalize:
+    runs-on: ubuntu-latest
+    concurrency:
+      group: release-${{ inputs.tag }}
+      cancel-in-progress: false
+    steps:
+      - name: Check out release tag
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+      - name: Use Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Validate release tag and package versions
+        id: release_channel
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: misc/validate-release-tag.sh "$RELEASE_TAG"
+      - name: Verify npm release is fully published
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+          NPM_DIST_TAG: ${{ steps.release_channel.outputs.npm-tag }}
+        run: misc/verify-npm-release.sh "$RELEASE_TAG" "$NPM_DIST_TAG"
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          if ! gh release view "$RELEASE_TAG" --json tagName > /dev/null 2>&1; then
+            echo "::error title=GitHub release not found::No GitHub release exists for tag $RELEASE_TAG. The staging workflow creates the draft release; re-run it first if it failed."
+            exit 1
+          fi
+
+          is_draft=$(gh release view "$RELEASE_TAG" --json isDraft --jq '.isDraft')
+          if [[ "$is_draft" != "true" ]]; then
+            echo "Release $RELEASE_TAG is already published; nothing to do"
+            exit 0
+          fi
+
+          gh release edit "$RELEASE_TAG" --draft=false
+          gh release view "$RELEASE_TAG" --json url --jq '"Published GitHub release: " + .url'

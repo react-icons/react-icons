@@ -188,4 +188,6 @@ After the first tokenless release has been verified:
    via granular tokens if the option is available, keeping trusted publishing
    and maintainer 2FA approvals working.
 4. Confirm `misc/set-trusted-publisher.sh` reports *matched* for every
-   release-target package.
+   release-target package. If npm asks for a 2FA one-time password (EOTP),
+   the script prompts for it on the terminal; for non-interactive runs set
+   `NPM_OTP=<code>` in the environment.

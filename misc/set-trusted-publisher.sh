@@ -12,7 +12,12 @@
 #                                       overwritten or revoked automatically
 #
 # Re-running the script is safe: existing matching configurations are never
-# modified. Requires a local npm session (`npm login`); 2FA may be prompted.
+# modified. Requires a local npm session (`npm login`).
+#
+# 2FA: the registry can demand a one-time password for trust reads. npm only
+# prompts interactively when its stdin AND stdout are terminals, which this
+# script's output capture prevents, so the code is collected here instead:
+# interactively (from /dev/tty), or non-interactively via NPM_OTP=<code>.
 #
 # Usage: set-trusted-publisher.sh [<package-name>...]
 set -euo pipefail
@@ -87,27 +92,94 @@ else
   done
 fi
 
-# Prints the trusted publisher configurations of a package as a JSON array on
-# stdout, or an empty array when none exist. Fails on registry/API errors.
+# 2FA code cache. Kept in the main shell so it survives across packages.
+otp_code=""
+otp_source=""
+
+collect_otp() {
+  local reply
+  if [[ -n "${NPM_OTP:-}" ]]; then
+    otp_code="$NPM_OTP"
+    otp_source="env"
+  else
+    if [[ -w /dev/tty ]] && { printf 'npm needs a 2FA one-time password. Enter OTP: ' > /dev/tty; } \
+        && IFS= read -r reply < /dev/tty && [[ -n "$reply" ]]; then
+      otp_code="$reply"
+      otp_source="tty"
+    else
+      echo "A 2FA one-time password is required but could not be collected." >&2
+      echo "Run the script from an interactive terminal, or set NPM_OTP=<code> in the environment." >&2
+      return 1
+    fi
+  fi
+  if [[ -n "${NPM_OTP_LOG:-}" ]]; then
+    printf 'collected from %s\n' "$otp_source" >> "$NPM_OTP_LOG"
+  fi
+  return 0
+}
+
+# Writes the trusted publisher configurations of a package (JSON array) to
+# the file given as the second argument, or the literal "not-registered" when
+# npm reports the package as missing. Returns non-zero on other errors.
+# NOTE: must be called WITHOUT command substitution — the 2FA code cache
+# (otp_code/otp_source) only persists when the function runs in this shell.
 read_trust_configs() {
-  local package_name=$1
-  local trust_out trust_err exit_code
+  local package_name=$1 configs_out=$2
+  local trust_out trust_err exit_code npm_code attempts
+
   trust_err=$(mktemp)
   trust_out=$(npm trust list "$package_name" --json 2> "$trust_err") && exit_code=0 || exit_code=$?
+  npm_code=$(sed -n 's/^npm error code \(E[0-9A-Z]*\).*/\1/p' "$trust_err" | head -1)
+
+  # The registry can demand a 2FA code for trust reads. npm only prompts on a
+  # real terminal (stdin and stdout must both be TTYs) and this script
+  # captures stdout, so collect the code here and retry with --otp. A cached
+  # code is reused across packages while it stays valid (TOTP windows are
+  # ~30s); it is only re-requested when the registry rejects it. A rejected
+  # NPM_OTP is never retried.
+  attempts=0
+  while [[ $exit_code -ne 0 && "$npm_code" == "EOTP" && $attempts -lt 3 ]]; do
+    attempts=$((attempts + 1))
+    if [[ -z "$otp_code" ]]; then
+      if ! collect_otp; then
+        break
+      fi
+    elif [[ "$otp_source" == "env" && $attempts -gt 1 ]]; then
+      break
+    elif [[ "$otp_source" == "tty" && $attempts -gt 1 ]]; then
+      otp_code=""
+      if ! collect_otp; then
+        break
+      fi
+    fi
+    rm -f "$trust_err"
+    trust_err=$(mktemp)
+    # `--otp=<code>` (equals syntax) is required: the trust commands' argument
+    # parser does not consume a space-separated `--otp <code>` value and
+    # reports the code as an unknown positional argument.
+    trust_out=$(npm trust list "$package_name" --json --otp="$otp_code" 2> "$trust_err") && exit_code=0 || exit_code=$?
+    npm_code=$(sed -n 's/^npm error code \(E[0-9A-Z]*\).*/\1/p' "$trust_err" | head -1)
+  done
 
   if [[ $exit_code -ne 0 ]]; then
-    local npm_code
-    npm_code=$(sed -n 's/^npm error code \(E[0-9A-Z]*\).*/\1/p' "$trust_err" | head -1)
-    rm -f "$trust_err"
     case "$npm_code" in
-      E404) echo "not-registered"; return 0 ;;
+      E404)
+        rm -f "$trust_err"
+        printf 'not-registered\n' > "$configs_out"
+        return 0
+        ;;
       E401 | E403 | ENEEDAUTH)
+        rm -f "$trust_err"
         echo "npm trust list for $package_name failed: not authenticated (run \`npm login\`)" >&2
         return 1
         ;;
       *)
         echo "npm trust list for $package_name failed (exit $exit_code${npm_code:+, $npm_code}):" >&2
         cat "$trust_err" >&2
+        rm -f "$trust_err"
+        if [[ "$npm_code" == "EOTP" ]]; then
+          echo "The 2FA code was rejected or could not be collected. Re-run with a fresh NPM_OTP, or run \`npm trust list $package_name\` interactively." >&2
+        fi
         return 1
         ;;
     esac
@@ -115,7 +187,7 @@ read_trust_configs() {
   rm -f "$trust_err"
 
   if [[ -z "$trust_out" ]]; then
-    echo "[]"
+    printf '[]\n' > "$configs_out"
     return 0
   fi
 
@@ -151,7 +223,7 @@ read_trust_configs() {
       }
     }
     console.log(JSON.stringify(objects));
-  ' <(printf '%s\n' "$trust_out")
+  ' <(printf '%s\n' "$trust_out") > "$configs_out"
 }
 
 # Reads the parsed configuration array on stdin and compares it with the
@@ -167,6 +239,18 @@ evaluate_configs() {
       file: process.argv[2],
       permissions: process.argv[3],
     };
+    const pick = (...values) => values.find((v) => v !== undefined && v !== null);
+    // The registry response shape is not formally documented; read the
+    // claims from every shape observed in npm CLI code and registry
+    // responses so a correctly configured package is never misreported.
+    const readClaims = (config) => {
+      const claims = config.claims ?? {};
+      return {
+        repository: pick(claims.repository, config.repository),
+        file: pick(claims.workflow_ref?.file, claims.file, config.workflow_ref?.file, config.file),
+        environment: pick(claims.environment, config.environment),
+      };
+    };
     const formatPermissions = (p) =>
       Array.isArray(p) ? p.map((x) => ({ createPackage: `publish`, createStagedPackage: `stage publish` })[x] || x).join(`, `) : p;
     const githubConfigs = configs.filter((c) => c.type === `github`);
@@ -176,9 +260,7 @@ evaluate_configs() {
     }
     for (const config of githubConfigs) {
       const actual = {
-        repository: config.claims?.repository,
-        file: config.claims?.workflow_ref?.file,
-        environment: config.claims?.environment,
+        ...readClaims(config),
         permissions: formatPermissions(config.permissions),
       };
       if (
@@ -193,7 +275,9 @@ evaluate_configs() {
     }
     console.log(`differs`);
     for (const config of githubConfigs) {
-      console.log(`  existing: id=${config.id ?? `(no id)`} repository=${config.claims?.repository} file=${config.claims?.workflow_ref?.file} environment=${config.claims?.environment ?? `(none)`} permissions=${formatPermissions(config.permissions)}`);
+      const actual = readClaims(config);
+      console.log(`  existing: id=${config.id ?? `(no id)`} repository=${actual.repository} file=${actual.file} environment=${actual.environment ?? `(none)`} permissions=${formatPermissions(config.permissions)}`);
+      console.log(`  raw: ${JSON.stringify(config)}`);
     }
     console.log(`  expected: repository=${expected.repository} file=${expected.file} environment=(none) permissions=${expected.permissions}`);
     })();
@@ -207,7 +291,7 @@ attention_notes=()
 
 configure_package() {
   local package_name=$1
-  local status configs verdict
+  local status configs_file verdict
 
   status=$(registry_status "$package_name")
   case "$status" in
@@ -228,25 +312,32 @@ configure_package() {
       ;;
   esac
 
-  if ! configs=$(read_trust_configs "$package_name"); then
+  # Called without command substitution so the 2FA code cache survives
+  # across packages; the configs are exchanged via a temp file instead.
+  configs_file=$(mktemp)
+  if ! read_trust_configs "$package_name" "$configs_file"; then
+    rm -f "$configs_file"
     attention_notes+=("$package_name: could not read trusted publisher configuration")
     needs_attention=$((needs_attention + 1))
     return
   fi
 
-  if [[ "$configs" == "not-registered" ]]; then
+  if grep --quiet '^not-registered$' "$configs_file"; then
+    rm -f "$configs_file"
     echo "$package_name: not registered on npm yet (run misc/bootstrap-npm-package.sh first)"
     attention_notes+=("$package_name: not registered on npm")
     needs_attention=$((needs_attention + 1))
     return
   fi
 
-  if ! verdict=$(evaluate_configs <<< "$configs"); then
+  if ! verdict=$(evaluate_configs < "$configs_file"); then
+    rm -f "$configs_file"
     echo "Could not evaluate the trusted publisher configuration of $package_name." >&2
     attention_notes+=("$package_name: could not evaluate trusted publisher configuration")
     needs_attention=$((needs_attention + 1))
     return
   fi
+  rm -f "$configs_file"
   case "$verdict" in
     match)
       echo "$package_name: trusted publisher already configured correctly"

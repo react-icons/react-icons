@@ -12,6 +12,8 @@
 //   "stageRejectFail": true
 //   "trustGithubFail": true
 //   "trustList": { "<pkg>": [config, ...] | "unauth" | "notregistered" }
+//   "trustListEotp": true          (trust list fails with EOTP without --otp)
+//   "acceptOtp": "123456"          (the one-time password accepted by the shim)
 // }
 const fs = require("node:fs");
 
@@ -81,12 +83,25 @@ if (args[0] === "trust") {
   const sub = args[1];
   if (sub === "list") {
     const pkg = args[2];
+    const otpArg = args
+      .find((a) => a.startsWith("--otp="))
+      ?.slice("--otp=".length);
     const state = (config.trustList || {})[pkg];
     if (state === "unauth") {
       fail("E401", "401 Unauthorized - GET /-/package/x/trust");
     }
     if (state === "notregistered") {
       fail("E404", "404 Not Found - GET /-/package/x/trust");
+    }
+    // `trustListEotp: true` mimics a registry that demands a 2FA code for
+    // trust reads; only calls carrying `acceptOtp` succeed.
+    if (config.trustListEotp) {
+      if (!otpArg) {
+        fail("EOTP", "This operation requires a one-time password");
+      }
+      if (config.acceptOtp && otpArg !== config.acceptOtp) {
+        fail("EOTP", "invalid one-time password");
+      }
     }
     const configs = Array.isArray(state) ? state : [];
     for (const entry of configs) {

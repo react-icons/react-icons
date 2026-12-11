@@ -531,6 +531,7 @@ echo
 echo "== misc/set-trusted-publisher.sh"
 
 tp_match='{"id":"t1","type":"github","permissions":["createStagedPackage"],"claims":{"repository":"react-icons/react-icons","workflow_ref":{"file":"nodejs.yml"}}}'
+tp_match_flat='{"id":"t3","type":"github","permissions":["createStagedPackage"],"repository":"react-icons/react-icons","file":"nodejs.yml"}'
 tp_differs='{"id":"t2","type":"github","permissions":["createPackage","createStagedPackage"],"claims":{"repository":"react-icons/react-icons","workflow_ref":{"file":"other.yml"}}}'
 
 begin "trust: creates missing configurations"
@@ -555,6 +556,17 @@ assert_eq "$(call_count "$root/calls.log" '"trust","github"')" 0 "no creation ca
 assert_contains "$run_stdout" "already configured correctly" "match message"
 stop_registry
 
+begin "trust: flat response shapes are recognized as a match"
+root=$(new_root)
+calls=$(new_calls_log "$root")
+write_shim_config "$root" <<< "{\"whoami\": \"maintainer\", \"trustList\": {\"@react-icons/core\": [$tp_match_flat]}}"
+start_registry "$root" <<< "$scenario_all_registered"
+run_script "$root" misc/set-trusted-publisher.sh
+assert_eq "$run_exit" 0 "exit code"
+assert_contains "$run_stdout" "@react-icons/core: trusted publisher already configured correctly" "flat shape matched"
+assert_eq "$(call_count "$root/calls.log" '"trust","github"')" 3 "core untouched, others created"
+stop_registry
+
 begin "trust: differing configurations are reported, not overwritten"
 root=$(new_root)
 calls=$(new_calls_log "$root")
@@ -564,6 +576,7 @@ run_script "$root" misc/set-trusted-publisher.sh
 assert_eq "$run_exit" 1 "exit code"
 assert_contains "$run_stdout" "differs from the expected configuration; not changing it" "diff notice"
 assert_contains "$run_stdout" "file=other.yml" "existing config shown"
+assert_contains "$run_stdout" "raw: " "raw config JSON included"
 assert_eq "$(call_count "$root/calls.log" '"trust","github"')" 3 "only the other packages are configured"
 stop_registry
 
@@ -608,6 +621,47 @@ start_registry "$root" <<< "$scenario_all_registered"
 run_script "$root" misc/set-trusted-publisher.sh
 assert_eq "$run_exit" 1 "exit code"
 assert_contains "$run_stderr" "npm login" "login hint"
+stop_registry
+
+begin "trust: EOTP is retried with the code from NPM_OTP"
+root=$(new_root)
+calls=$(new_calls_log "$root")
+write_shim_config "$root" <<< '{"whoami": "maintainer", "trustListEotp": true, "acceptOtp": "123456"}'
+start_registry "$root" <<< "$scenario_all_registered"
+export NPM_OTP=123456
+export NPM_OTP_LOG="$root/otp.log"
+run_script "$root" misc/set-trusted-publisher.sh
+unset NPM_OTP NPM_OTP_LOG
+assert_eq "$run_exit" 0 "exit code"
+assert_contains "$run_stdout" "Created:  4" "all configurations created"
+otp_calls=$(grep -c -- "--otp=" "$root/calls.log" || true)
+if [[ $otp_calls -lt 4 ]]; then
+  fail "otp calls: expected at least 4 trust list calls with --otp, got $otp_calls"
+else
+  pass
+fi
+assert_eq "$(wc -l < "$root/otp.log")" 1 "code collected exactly once (cached across packages)"
+stop_registry
+
+begin "trust: a rejected NPM_OTP is reported, not retried"
+root=$(new_root)
+calls=$(new_calls_log "$root")
+write_shim_config "$root" <<< '{"whoami": "maintainer", "trustListEotp": true, "acceptOtp": "123456"}'
+start_registry "$root" <<< "$scenario_all_registered"
+export NPM_OTP=000000
+export NPM_OTP_LOG="$root/otp-rejected.log"
+run_script "$root" misc/set-trusted-publisher.sh
+unset NPM_OTP NPM_OTP_LOG
+assert_eq "$run_exit" 1 "exit code"
+assert_contains "$run_stderr" "2FA code was rejected" "rejection guidance"
+assert_contains "$run_stderr" "npm error code EOTP" "npm error surfaced"
+otp_calls=$(grep -c -- "--otp=" "$root/calls.log" || true)
+if [[ $otp_calls -gt 8 ]]; then
+  fail "otp calls: rejected code should not be retried repeatedly, got $otp_calls"
+else
+  pass
+fi
+assert_eq "$(wc -l < "$root/otp-rejected.log")" 1 "code collected exactly once"
 stop_registry
 
 echo

@@ -1,6 +1,6 @@
 {
   "name": "webpack4-test",
-  "version": "6.0.0-beta.0",
+  "version": "6.0.0-beta.1",
   "main": "index.js",
   "private": true,
   "license": "MIT",
